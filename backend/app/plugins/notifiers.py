@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import threading
+import urllib.parse
+from collections import deque
+from typing import Any
+
+import httpx
+
+from app.harness.models import AlertPayload, NotifierConfig
+from app.plugins import validate_http_url
+from app.storage.base import Storage
+
+NOTIFIERS_SETTINGS_KEY = "plugins.notifiers"
+
+DEFAULT_NOTIFIERS: list[NotifierConfig] = [
+    NotifierConfig(
+        notifier_id="macos_native",
+        name="macOS 原生桌面通知",
+        enabled=True,
+        min_impact=7,
+        push_on_collision=True,
+        push_on_macro=True,
+        push_on_price_trigger=True,
+        config={},
+    ),
+    NotifierConfig(
+        notifier_id="bark",
+        name="Bark (iPhone / Apple Watch 零代码推送)",
+        enabled=False,
+        min_impact=8,
+        push_on_collision=True,
+        push_on_macro=True,
+        push_on_price_trigger=True,
+        config={"server_url": "https://api.day.app", "device_key": ""},
+    ),
+    NotifierConfig(
+        notifier_id="telegram",
+        name="Telegram Bot",
+        enabled=False,
+        min_impact=8,
+        config={"bot_token": "", "chat_id": ""},
+    ),
+    NotifierConfig(
+        notifier_id="feishu",
+        name="飞书机器人 Webhook",
+        enabled=False,
+        min_impact=8,
+        config={"webhook_url": ""},
+    ),
+    NotifierConfig(
+        notifier_id="dingtalk",
+        name="钉钉机器人 Webhook",
+        enabled=False,
+        min_impact=8,
+        config={"webhook_url": ""},
+    ),
+    NotifierConfig(
+        notifier_id="discord",
+        name="Discord Webhook",
+        enabled=False,
+        min_impact=8,
+        config={"webhook_url": ""},
+    ),
+    NotifierConfig(
+        notifier_id="generic_webhook",
+        name="通用 JSON Webhook",
+        enabled=False,
+        min_impact=8,
+        config={"webhook_url": ""},
+    ),
+]
+
+
+class NotifierRegistry:
+    """Severity-routed pluggable push channel dispatcher."""
+
+    def __init__(self, store: Storage) -> None:
+        self._store = store
+        self._lock = threading.Lock()
+        self._desktop_queue: deque[AlertPayload] = deque(maxlen=100)
+
+    def list_configs(self) -> list[NotifierConfig]:
+        saved = self._store.get_setting(NOTIFIERS_SETTINGS_KEY)
+        if not isinstance(saved, list) or not saved:
+            return [n.model_copy(deep=True) for n in DEFAULT_NOTIFIERS]
+        by_id: dict[str, NotifierConfig] = {}
+        for raw in saved:
+            try:
+                cfg = NotifierConfig(**raw)
+                by_id[cfg.notifier_id] = cfg
+            except Exception:
+                continue
+        result: list[NotifierConfig] = []
+        for d in DEFAULT_NOTIFIERS:
+            result.append(by_id.get(d.notifier_id, d.model_copy(deep=True)))
+        return result
+
+    def save_configs(self, configs: list[NotifierConfig]) -> list[NotifierConfig]:
+        self._store.set_setting(NOTIFIERS_SETTINGS_KEY, [c.model_dump() for c in configs])
+        return configs
+
+    def update_config(self, notifier_id: str, patch: dict[str, Any]) -> NotifierConfig:
+        configs = self.list_configs()
+        for i, cfg in enumerate(configs):
+            if cfg.notifier_id == notifier_id:
+                if "notifier_id" in patch and patch["notifier_id"] != notifier_id:
+                    raise ValueError("notifier_id cannot be modified")
+                merged_cfg = dict(cfg.config)
+                if "config" in patch and isinstance(patch["config"], dict):
+                    merged_cfg.update(patch["config"])
+                merged = cfg.model_dump()
+                for k, v in patch.items():
+                    if k != "config":
+                        merged[k] = v
+                merged["config"] = merged_cfg
+                if notifier_id == "bark" and str(merged_cfg.get("server_url") or "").strip():
+                    merged_cfg["server_url"] = validate_http_url(
+                        str(merged_cfg["server_url"]), allow_private=False
+                    )
+                if notifier_id in {"feishu", "dingtalk", "discord", "generic_webhook"} and str(
+                    merged_cfg.get("webhook_url") or ""
+                ).strip():
+                    merged_cfg["webhook_url"] = validate_http_url(
+                        str(merged_cfg["webhook_url"]), allow_private=False
+                    )
+                updated = NotifierConfig.model_validate(merged)
+                if not (1 <= updated.min_impact <= 10):
+                    raise ValueError("min_impact must be between 1 and 10")
+                configs[i] = updated
+                self.save_configs(configs)
+                return updated
+        raise KeyError(f"Notifier not found: {notifier_id}")
+
+    def drain_desktop_alerts(self) -> list[AlertPayload]:
+        with self._lock:
+            items = list(self._desktop_queue)
+            self._desktop_queue.clear()
+            return items
+
+    def should_route(self, cfg: NotifierConfig, alert: AlertPayload, event_kind: str = "signal") -> bool:
+        if not cfg.enabled:
+            return False
+        if alert.thesis_collision and cfg.push_on_collision:
+            return True
+        if event_kind == "macro" and cfg.push_on_macro:
+            return True
+        if event_kind == "price_trigger" and cfg.push_on_price_trigger:
+            return True
+        return alert.impact_score >= cfg.min_impact
+
+    async def dispatch(self, alert: AlertPayload, event_kind: str = "signal") -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for cfg in self.list_configs():
+            if not self.should_route(cfg, alert, event_kind=event_kind):
+                continue
+            res = await self._send_one(cfg, alert)
+            results.append(res)
+        return results
+
+    async def test_notifier(self, notifier_id: str) -> dict[str, Any]:
+        cfg = next((c for c in self.list_configs() if c.notifier_id == notifier_id), None)
+        if not cfg:
+            raise KeyError(f"Notifier not found: {notifier_id}")
+        alert = AlertPayload(
+            alert_id="test_alert",
+            severity="info",
+            title="Wombat Watcher 测试推送",
+            body="如果你收到这条消息，说明当前推送渠道已成功打通！（仅作研究提醒，不执行交易）",
+            symbol="NVDA",
+            impact_score=8,
+        )
+        return await self._send_one(cfg, alert)
+
+    async def _send_one(self, cfg: NotifierConfig, alert: AlertPayload) -> dict[str, Any]:
+        nid = cfg.notifier_id
+        if nid == "macos_native":
+            with self._lock:
+                self._desktop_queue.append(alert)
+            return {"notifier_id": nid, "ok": True, "detail": "queued for macOS Notification"}
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                if nid == "bark":
+                    server = validate_http_url(
+                        str(cfg.config.get("server_url") or "https://api.day.app"),
+                        allow_private=False,
+                    ).rstrip("/")
+                    key = str(cfg.config.get("device_key") or "").strip()
+                    if not key:
+                        return {"notifier_id": nid, "ok": False, "detail": "缺少 Bark device_key"}
+                    safe_key = urllib.parse.quote(key, safe="")
+                    title = urllib.parse.quote(alert.title, safe="")
+                    body = urllib.parse.quote(alert.body[:600], safe="")
+                    url = f"{server}/{safe_key}/{title}/{body}?group=WombatWatcher"
+                    resp = await client.get(url)
+                    resp.raise_for_status()
+                    return {"notifier_id": nid, "ok": True, "detail": "Bark sent"}
+
+                if nid == "telegram":
+                    token = str(cfg.config.get("bot_token") or "").strip()
+                    chat_id = str(cfg.config.get("chat_id") or "").strip()
+                    if not token or not chat_id:
+                        return {"notifier_id": nid, "ok": False, "detail": "缺少 Telegram bot_token 或 chat_id"}
+                    url = f"https://api.telegram.org/bot{token}/sendMessage"
+                    resp = await client.post(url, json={"chat_id": chat_id, "text": f"{alert.title}\n\n{alert.body[:1500]}"})
+                    resp.raise_for_status()
+                    return {"notifier_id": nid, "ok": True, "detail": "Telegram sent"}
+
+                if nid == "feishu":
+                    raw_hook = str(cfg.config.get("webhook_url") or "").strip()
+                    if not raw_hook:
+                        return {"notifier_id": nid, "ok": False, "detail": "缺少飞书 webhook_url"}
+                    webhook = validate_http_url(raw_hook, allow_private=False)
+                    resp = await client.post(
+                        webhook,
+                        json={"msg_type": "text", "content": {"text": f"{alert.title}\n\n{alert.body[:1500]}"}},
+                    )
+                    resp.raise_for_status()
+                    return {"notifier_id": nid, "ok": True, "detail": "Feishu sent"}
+
+                if nid == "dingtalk":
+                    raw_hook = str(cfg.config.get("webhook_url") or "").strip()
+                    if not raw_hook:
+                        return {"notifier_id": nid, "ok": False, "detail": "缺少钉钉 webhook_url"}
+                    webhook = validate_http_url(raw_hook, allow_private=False)
+                    resp = await client.post(
+                        webhook,
+                        json={"msgtype": "text", "text": {"content": f"{alert.title}\n\n{alert.body[:1500]}"}},
+                    )
+                    resp.raise_for_status()
+                    return {"notifier_id": nid, "ok": True, "detail": "DingTalk sent"}
+
+                if nid == "discord":
+                    raw_hook = str(cfg.config.get("webhook_url") or "").strip()
+                    if not raw_hook:
+                        return {"notifier_id": nid, "ok": False, "detail": "缺少 Discord webhook_url"}
+                    webhook = validate_http_url(raw_hook, allow_private=False)
+                    resp = await client.post(webhook, json={"content": f"**{alert.title}**\n{alert.body[:1500]}"})
+                    resp.raise_for_status()
+                    return {"notifier_id": nid, "ok": True, "detail": "Discord sent"}
+
+                if nid == "generic_webhook":
+                    raw_hook = str(cfg.config.get("webhook_url") or "").strip()
+                    if not raw_hook:
+                        return {"notifier_id": nid, "ok": False, "detail": "缺少通用 webhook_url"}
+                    webhook = validate_http_url(raw_hook, allow_private=False)
+                    resp = await client.post(webhook, json=alert.model_dump())
+                    resp.raise_for_status()
+                    return {"notifier_id": nid, "ok": True, "detail": "Webhook sent"}
+
+            return {"notifier_id": nid, "ok": False, "detail": f"Unknown notifier: {nid}"}
+        except Exception as exc:
+            return {"notifier_id": nid, "ok": False, "detail": str(exc)}

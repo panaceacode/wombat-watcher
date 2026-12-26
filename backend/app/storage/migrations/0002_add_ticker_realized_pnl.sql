@@ -1,0 +1,1 @@
+ALTER TABLE tickers ADD COLUMN realized_pnl REAL NOT NULL DEFAULT 0.0;

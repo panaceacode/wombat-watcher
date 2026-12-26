@@ -1,0 +1,24 @@
+id: fundamental-core
+name: 基本面核心视角
+version: 0.1.0
+author: wombat-watcher
+description: 原创 MIT 模板：聚焦商业模式护城河、自由现金流质量与安全边际纪律。
+triggers:
+  - ticker
+  - industry
+  - filing
+  - macro
+  - price_trigger
+push_min_impact: 8
+valuation:
+  method: fcf_multiple
+  label: 自由现金流倍数法
+  formula: "fcf_per_share * target_fcf_multiple"
+  fallback_formula: "forward_eps * target_pe"
+  params:
+    target_fcf_multiple: 28.0
+    target_pe: 24.0
+    required_return: 0.10
+  undervalued_mos_pct: 20.0
+  overvalued_mos_pct: -15.0
+  enable_custom_script: false

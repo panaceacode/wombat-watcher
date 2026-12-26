@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wombat-watcher-backend"
+version = "0.1.0"
+description = "Stock market sentinel and AI research backend"
+license = { text = "MIT" }
+authors = [{ name = "panaceacode" }]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "httpx[socks]>=0.28.0",
+    "pydantic>=2.10.0",
+    "pyyaml>=6.0.0",
+    "mcp>=1.6.0",
+    "langfuse>=3.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+ibkr = [
+    "ib_async>=2.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/panaceacode/wombat-watcher"
+Repository = "https://github.com/panaceacode/wombat-watcher"
+Issues = "https://github.com/panaceacode/wombat-watcher/issues"
+
+[tool.setuptools.package-data]
+"app.storage" = ["migrations/*.sql"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

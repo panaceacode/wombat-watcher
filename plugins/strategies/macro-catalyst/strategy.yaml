@@ -1,0 +1,24 @@
+id: macro-catalyst
+name: 宏观利率与催化视角
+version: 0.1.0
+author: wombat-watcher
+description: 原创 MIT 模板：聚焦美债利率、FOMC/CPI/非农预期差及金融科技与成长股弹性传导。
+triggers:
+  - macro
+  - ticker
+  - industry
+  - filing
+  - price_trigger
+push_min_impact: 8
+valuation:
+  method: pb_roe
+  label: P/B-ROE 金融估值
+  formula: "bvps * (roe / required_return)"
+  fallback_formula: "forward_eps * target_pe"
+  params:
+    required_return: 0.10
+    target_pe: 22.0
+    target_fcf_multiple: 24.0
+  undervalued_mos_pct: 18.0
+  overvalued_mos_pct: -15.0
+  enable_custom_script: false

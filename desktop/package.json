@@ -1,0 +1,34 @@
+{
+  "name": "wombat-watcher-desktop",
+  "productName": "Wombat Watcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop stock market sentinel and AI research workbench",
+  "license": "MIT",
+  "author": "panaceacode",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/panaceacode/wombat-watcher.git"
+  },
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev:renderer": "vite --port 5173 --strictPort",
+    "dev:electron": "electron .",
+    "build": "tsc --noEmit && vite build",
+    "check:electron": "node --check electron/main.cjs && node --check electron/preload.cjs && node --check electron/helpers.cjs",
+    "test": "node --test tests/verify-desktop.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.2.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}
