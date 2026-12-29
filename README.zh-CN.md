@@ -8,11 +8,13 @@
     <a href="./README.md">English</a> | 简体中文
   </p>
   <p>
+    <a href="https://github.com/panaceacode/wombat-watcher/actions/workflows/ci.yml"><img src="https://github.com/panaceacode/wombat-watcher/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
     <img src="https://img.shields.io/badge/python-%3E%3D3.11-3776AB?style=flat&logo=python&logoColor=white" alt="Python 3.11+" />
     <img src="https://img.shields.io/badge/Electron-33-47848F?style=flat&logo=electron&logoColor=white" alt="Electron 33" />
     <img src="https://img.shields.io/badge/MCP-supported-18181B?style=flat" alt="MCP supported" />
     <img src="https://img.shields.io/badge/Mode-%E5%88%86%E6%9E%90%E4%B8%8E%E5%A4%8D%E7%9B%98-10b981?style=flat" alt="Mode: 分析与复盘" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat" alt="MIT License" /></a>
+    <img src="https://visitor-badge.laobi.icu/badge?page_id=panaceacode.wombat-watcher" alt="Visitors" />
   </p>
   <p>
     <a href="#工作台自选池信号流与-ai-对话">功能介绍</a> ·
