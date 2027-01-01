@@ -1162,7 +1162,11 @@ export function PluginsView({
                           type={k.includes("token") || k.includes("key") ? "password" : "text"}
                           value={v || ""}
                           onChange={(e) => updateField(k, e.target.value)}
-                          placeholder={t("plugins.fillField", { field: k })}
+                          placeholder={
+                            n.notifier_id === "bark" && k === "device_key"
+                              ? t("plugins.barkKeyPlaceholder")
+                              : t("plugins.fillField", { field: k })
+                          }
                         />
                       </div>
                     ))}
@@ -1289,6 +1293,25 @@ export function PluginsView({
               </div>
             );
           })}
+          <div style={{ margin: "4px 0 12px", padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 8, background: "var(--bg-canvas)" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={Boolean(effectiveProv.auto_l2_score)}
+                onChange={(e) => {
+                  setProvDirty(true);
+                  setProvDraft({
+                    ...effectiveProv,
+                    auto_l2_score: e.target.checked,
+                  });
+                }}
+              />
+              {t("plugins.autoL2Score")}
+            </label>
+            <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 4, paddingLeft: 21 }}>
+              {t("plugins.autoL2ScoreHint")}
+            </div>
+          </div>
           <button className="btn btn-primary" onClick={handleSaveProviders}>
             {t("plugins.saveProviders")}
           </button>

@@ -2047,3 +2047,148 @@ def test_manual_analysis_async_enqueue_and_sse_status_broadcast(
             )
         finally:
             rt.sentinel.unsubscribe_quotes(sub_q)
+
+
+def test_auto_l2_score_uses_fast_model_dispatches_alerts_without_l3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = load_settings(db_path=tmp_path / "l2_auto.db", worker_enabled=False)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        rt = app.state.runtime
+        rt.providers.update_config(
+            {
+                "fast_model": {
+                    "base_url": "https://api.example.com/v1",
+                    "api_key": "sk-test-fast",
+                    "model": "fast-test",
+                },
+                "reasoning_model": {
+                    "base_url": "https://api.example.com/v1",
+                    "api_key": "sk-test-reason",
+                    "model": "reason-test",
+                },
+                "auto_l2_score": True,
+                "auto_analyze": False,
+            }
+        )
+        ev, _ = rt.store.insert_raw_event(
+            RawEvent(
+                event_id="evt_l2_high",
+                source_id="finnhub",
+                event_type="ticker",
+                symbols=["NVDA"],
+                title="NVDA announces major supply expansion",
+                summary="Capacity doubles for next fiscal year.",
+                url="https://example.com/nvda-news",
+                idempotency_key="l2:auto:high",
+            )
+        )
+        gate_calls: list[str] = []
+        dispatched: list[tuple[Any, str]] = []
+
+        async def fake_gate(**kwargs: Any) -> dict[str, Any]:
+            gate_calls.append(str(kwargs.get("symbol")))
+            return {
+                "impact_score": 8,
+                "direction": "bullish",
+                "horizon": "quarter",
+                "thesis_collision": False,
+                "summary": "Fast model scored high impact.",
+            }
+
+        async def fake_dispatch(alert: Any, event_kind: str = "signal") -> list[dict[str, Any]]:
+            dispatched.append((alert, event_kind))
+            return [{"notifier_id": "macos_native", "ok": True, "detail": "ok"}]
+
+        monkeypatch.setattr(rt.providers, "gate_event", fake_gate)
+        monkeypatch.setattr(rt.notifiers, "dispatch", fake_dispatch)
+
+        rt.store.enqueue_job(
+            "ingest_event",
+            {"event_id": ev.event_id, "symbol": "NVDA"},
+            idempotency_key="ing:l2:high",
+        )
+        asyncio.run(rt.sentinel.drain_queue(limit=5))
+
+        assert gate_calls == ["NVDA"]
+        sigs = rt.store.list_signals(symbol="NVDA")
+        assert len(sigs) == 1
+        assert sigs[0].impact_score == 8
+        assert sigs[0].direction == "bullish"
+        assert sigs[0].pushed is True
+        assert len(dispatched) == 1
+        assert dispatched[0][0].url == "https://example.com/nvda-news"
+        assert dispatched[0][1] == "signal"
+        # L3 deep_analyze must NOT be enqueued when auto_analyze is False
+        deep_jobs = [j for j in rt.store.list_queue_items() if j.job_type == "deep_analyze"]
+        assert deep_jobs == []
+
+
+def test_bark_multi_key_time_sensitive_url_and_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import urllib.parse
+
+    from app.harness.models import AlertPayload
+    from app.plugins.notifiers import NotifierRegistry
+    from app.storage.sqlite_store import SQLiteStore
+
+    store = SQLiteStore(tmp_path / "bark_multi.db")
+    try:
+        reg = NotifierRegistry(store)
+        reg.update_config(
+            "bark",
+            {
+                "enabled": True,
+                "config": {
+                    "server_url": "https://api.day.app",
+                    "device_key": "key_one, key_two\nkey_three",
+                },
+            },
+        )
+        seen_urls: list[str] = []
+
+        class FakeResp:
+            def raise_for_status(self) -> None:
+                return None
+
+        class FakeClient:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            async def __aenter__(self) -> FakeClient:
+                return self
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+            async def get(self, url: str) -> FakeResp:
+                seen_urls.append(url)
+                return FakeResp()
+
+        monkeypatch.setattr("app.plugins.notifiers.httpx.AsyncClient", FakeClient)
+
+        alert = AlertPayload(
+            alert_id="alt_bark_1",
+            severity="warning",
+            title="[NVDA] 8/10 · Price break",
+            body="Crossed target level",
+            symbol="NVDA",
+            impact_score=8,
+            url="https://example.com/article?id=42",
+            thesis_collision=False,
+        )
+        res = asyncio.run(reg.dispatch(alert, event_kind="price_trigger"))
+        assert {"notifier_id": "bark", "ok": True, "detail": "Bark sent (3/3)"} in res
+        assert len(seen_urls) == 3
+        for idx, expected_key in enumerate(("key_one", "key_two", "key_three")):
+            parsed = urllib.parse.urlparse(seen_urls[idx])
+            assert parsed.path.startswith(f"/{expected_key}/")
+            qs = urllib.parse.parse_qs(parsed.query)
+            assert qs["group"] == ["WombatWatcher"]
+            assert qs["isArchive"] == ["1"]
+            assert qs["level"] == ["timeSensitive"]
+            assert qs["url"] == ["https://example.com/article?id=42"]
+    finally:
+        store.close()

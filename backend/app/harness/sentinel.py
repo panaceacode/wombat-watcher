@@ -740,13 +740,82 @@ class SentinelEngine:
         if not ev or not profile:
             return
 
-        auto_analyze = bool(self.providers.get_config().auto_analyze)
+        prov_cfg = self.providers.get_config()
+        auto_analyze = bool(prov_cfg.auto_analyze)
+        auto_l2_score = bool(prov_cfg.auto_l2_score)
         strategy = self.strategies.get(profile.default_strategy_id)
         if not auto_analyze:
+            sig_id = f"sig_{hashlib.sha1(f'raw:{ev.event_id}:{sym}:{strategy.id}'.encode('utf-8')).hexdigest()[:12]}"
+            if auto_l2_score and self.providers.is_fast_configured():
+                gate = await self.providers.gate_event(
+                    symbol=sym,
+                    title=ev.title,
+                    summary=ev.summary,
+                    event_type=ev.event_type,
+                    kill_switch=profile.kill_switch,
+                )
+                prev_sig = self.store.get_signal(sig_id)
+                already_pushed = bool(prev_sig.pushed) if prev_sig else False
+                sig = Signal(
+                    signal_id=sig_id,
+                    event_id=ev.event_id,
+                    symbol=sym,
+                    strategy_id=strategy.id,
+                    impact_score=int(gate["impact_score"]),
+                    direction=gate["direction"],
+                    horizon=gate["horizon"],
+                    transmission_path=f"{ev.event_type.upper()} -> {sym}",
+                    thesis_collision=bool(gate["thesis_collision"]),
+                    summary=gate["summary"],
+                    analysis_md="AI analysis is manual-only. Click AI Analyze on this card to run deep analysis.",
+                    pushed=already_pushed,
+                )
+                saved_sig = self.store.upsert_signal(sig)
+                event_kind = "macro" if ev.event_type == "macro" else "signal"
+                should_push = (
+                    not already_pushed
+                    and (
+                        saved_sig.impact_score >= strategy.push_min_impact
+                        or saved_sig.thesis_collision
+                        or ev.event_type == "macro"
+                    )
+                )
+                if should_push:
+                    alert = AlertPayload(
+                        alert_id=f"alt_{uuid.uuid4().hex[:10]}",
+                        severity=(
+                            "critical"
+                            if saved_sig.thesis_collision
+                            else ("warning" if saved_sig.impact_score >= 8 else "info")
+                        ),
+                        title=f"[{sym}] {saved_sig.impact_score}/10 · {ev.title[:48]}",
+                        body=saved_sig.summary,
+                        symbol=sym,
+                        impact_score=saved_sig.impact_score,
+                        strategy_id=strategy.id,
+                        signal_id=saved_sig.signal_id,
+                        url=ev.url or None,
+                        thesis_collision=saved_sig.thesis_collision,
+                    )
+                    res = await self.notifiers.dispatch(alert, event_kind=event_kind)
+                    if any(r.get("ok") for r in res):
+                        saved_sig.pushed = True
+                        saved_sig = self.store.upsert_signal(saved_sig)
+
+                self._broadcast_signal_event(saved_sig, ev)
+                self.trajectory.record(
+                    run_id,
+                    "l2_fast_score",
+                    f"[{sym}] {ev.title[:50]} → fast_model 评分 {saved_sig.impact_score}/10 (仅 L2 打分，L3 保持手动)",
+                    symbol=sym,
+                    payload=gate,
+                )
+                return
+
             # Strict manual-only AI default: score locally with deterministic rules, zero LLM calls
             gate = self.providers._heuristic_gate(title=ev.title, summary=ev.summary, event_type=ev.event_type)
             sig = Signal(
-                signal_id=f"sig_{hashlib.sha1(f'raw:{ev.event_id}:{sym}:{strategy.id}'.encode('utf-8')).hexdigest()[:12]}",
+                signal_id=sig_id,
                 event_id=ev.event_id,
                 symbol=sym,
                 strategy_id=strategy.id,

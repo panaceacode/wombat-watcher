@@ -297,6 +297,7 @@ class ProviderConfig(BaseModel):
         )
     )
     auto_promote_impact: int = 7
+    auto_l2_score: bool = False
     auto_analyze: bool = False
 
 

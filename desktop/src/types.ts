@@ -231,6 +231,8 @@ export interface ProviderConfig {
   reasoning_model: ProviderTierConfig;
   embedding_model: ProviderTierConfig;
   auto_promote_impact: number;
+  auto_l2_score?: boolean;
+  auto_analyze?: boolean;
 }
 
 export interface QueueItem {

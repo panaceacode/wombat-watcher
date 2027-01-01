@@ -199,6 +199,9 @@ class ModelRouter:
             return False
         return bool(tier.api_key.strip()) or _is_local_endpoint(tier.base_url)
 
+    def is_fast_configured(self) -> bool:
+        return self.is_tier_configured(self.get_config().fast_model)
+
     def is_reasoning_configured(self) -> bool:
         return self.is_tier_configured(self.get_config().reasoning_model)
 
@@ -233,6 +236,8 @@ class ModelRouter:
             if raw_promote is None or isinstance(raw_promote, bool):
                 raise ValueError("auto_promote_impact must be an integer between 1 and 10")
             merged["auto_promote_impact"] = max(1, min(10, int(raw_promote)))
+        if "auto_l2_score" in payload:
+            merged["auto_l2_score"] = bool(payload["auto_l2_score"])
         if "auto_analyze" in payload:
             merged["auto_analyze"] = bool(payload["auto_analyze"])
         updated = ProviderConfig.model_validate(merged)

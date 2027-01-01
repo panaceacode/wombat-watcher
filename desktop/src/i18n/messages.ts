@@ -536,6 +536,9 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "plugins.testConn": "Test Connection",
     "plugins.modelName": "Model Name",
     "plugins.saveProviders": "Save Model Router Config",
+    "plugins.autoL2Score": "Auto L2 Scoring (Fast Model)",
+    "plugins.autoL2ScoreHint": "Use fast_model to score incoming news (1–10) and trigger high-impact alerts automatically. Deep AI Analyze (L3) remains manual-only.",
+    "plugins.barkKeyPlaceholder": "device_key (comma-separated for multiple devices)",
 
     // Plugins Toasts
     "plugins.toastPreviewFailed": "Valuation preview failed: {err}",
@@ -1100,6 +1103,9 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "plugins.testConn": "测试连通",
     "plugins.modelName": "模型名称",
     "plugins.saveProviders": "保存模型路由配置",
+    "plugins.autoL2Score": "开启 L2 自动打分（Fast Model）",
+    "plugins.autoL2ScoreHint": "新抓到的新闻由 fast_model 自动给出 1–10 影响分并触发高分推送；L3 深度研判仍保持纯手动。",
+    "plugins.barkKeyPlaceholder": "device_key（多个设备可用英文逗号分隔）",
 
     // Plugins Toasts
     "plugins.toastPreviewFailed": "估值试算失败：{err}",

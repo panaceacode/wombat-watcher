@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 import urllib.parse
 from collections import deque
@@ -154,7 +155,7 @@ class NotifierRegistry:
         for cfg in self.list_configs():
             if not self.should_route(cfg, alert, event_kind=event_kind):
                 continue
-            res = await self._send_one(cfg, alert)
+            res = await self._send_one(cfg, alert, event_kind=event_kind)
             results.append(res)
         return results
 
@@ -170,9 +171,11 @@ class NotifierRegistry:
             symbol="NVDA",
             impact_score=8,
         )
-        return await self._send_one(cfg, alert)
+        return await self._send_one(cfg, alert, event_kind="signal")
 
-    async def _send_one(self, cfg: NotifierConfig, alert: AlertPayload) -> dict[str, Any]:
+    async def _send_one(
+        self, cfg: NotifierConfig, alert: AlertPayload, event_kind: str = "signal"
+    ) -> dict[str, Any]:
         nid = cfg.notifier_id
         if nid == "macos_native":
             with self._lock:
@@ -186,16 +189,43 @@ class NotifierRegistry:
                         str(cfg.config.get("server_url") or "https://api.day.app"),
                         allow_private=False,
                     ).rstrip("/")
-                    key = str(cfg.config.get("device_key") or "").strip()
-                    if not key:
+                    raw_keys = str(cfg.config.get("device_key") or "")
+                    keys = [k.strip() for k in re.split(r"[,;\n]+", raw_keys) if k.strip()]
+                    if not keys:
                         return {"notifier_id": nid, "ok": False, "detail": "缺少 Bark device_key"}
-                    safe_key = urllib.parse.quote(key, safe="")
                     title = urllib.parse.quote(alert.title, safe="")
                     body = urllib.parse.quote(alert.body[:600], safe="")
-                    url = f"{server}/{safe_key}/{title}/{body}?group=WombatWatcher"
-                    resp = await client.get(url)
-                    resp.raise_for_status()
-                    return {"notifier_id": nid, "ok": True, "detail": "Bark sent"}
+                    params: dict[str, str] = {
+                        "group": "WombatWatcher",
+                        "isArchive": "1",
+                        "level": (
+                            "timeSensitive"
+                            if (
+                                alert.severity == "critical"
+                                or alert.thesis_collision
+                                or event_kind == "price_trigger"
+                            )
+                            else "active"
+                        ),
+                    }
+                    if alert.url and str(alert.url).startswith(("http://", "https://")):
+                        params["url"] = str(alert.url)
+                    qs = urllib.parse.urlencode(params)
+                    ok_count = 0
+                    errors: list[str] = []
+                    for key in keys:
+                        safe_key = urllib.parse.quote(key, safe="")
+                        url = f"{server}/{safe_key}/{title}/{body}?{qs}"
+                        try:
+                            resp = await client.get(url)
+                            resp.raise_for_status()
+                            ok_count += 1
+                        except Exception as exc:
+                            errors.append(str(exc))
+                    if ok_count == 0:
+                        return {"notifier_id": nid, "ok": False, "detail": "; ".join(errors)}
+                    detail = "Bark sent" if len(keys) == 1 else f"Bark sent ({ok_count}/{len(keys)})"
+                    return {"notifier_id": nid, "ok": True, "detail": detail}
 
                 if nid == "telegram":
                     token = str(cfg.config.get("bot_token") or "").strip()
