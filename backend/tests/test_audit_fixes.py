@@ -2192,3 +2192,92 @@ def test_bark_multi_key_time_sensitive_url_and_archive(
             assert qs["url"] == ["https://example.com/article?id=42"]
     finally:
         store.close()
+
+
+def test_notifiers_multi_target_webhooks_and_telegram_chat_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.harness.models import AlertPayload
+    from app.plugins.notifiers import NotifierRegistry
+    from app.storage.sqlite_store import SQLiteStore
+
+    store = SQLiteStore(tmp_path / "multi_targets.db")
+    try:
+        reg = NotifierRegistry(store)
+
+        # Reject multi-URL string if any entry is private or non-HTTP
+        with pytest.raises(ValueError):
+            reg.update_config(
+                "feishu",
+                {"config": {"webhook_url": "https://open.feishu.cn/hook/a, http://127.0.0.1:8080/hook/b"}},
+            )
+        with pytest.raises(ValueError):
+            reg.update_config(
+                "feishu",
+                {"config": {"webhook_url": "https://open.feishu.cn/hook/a, ftp://example.com/hook"}},
+            )
+
+        reg.update_config("macos_native", {"enabled": False})
+        reg.update_config(
+            "feishu",
+            {
+                "enabled": True,
+                "config": {
+                    "webhook_url": "https://open.feishu.cn/hook/1\nhttps://open.feishu.cn/hook/2",
+                },
+            },
+        )
+        reg.update_config(
+            "telegram",
+            {
+                "enabled": True,
+                "config": {
+                    "bot_token": "123:abc",
+                    "chat_id": "-100111, -100222",
+                },
+            },
+        )
+
+        posts: list[tuple[str, dict[str, Any]]] = []
+
+        class FakeResp:
+            def raise_for_status(self) -> None:
+                return None
+
+        class FakeClient:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            async def __aenter__(self) -> FakeClient:
+                return self
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+            async def post(self, url: str, json: dict[str, Any]) -> FakeResp:
+                posts.append((url, json))
+                return FakeResp()
+
+        monkeypatch.setattr("app.plugins.notifiers.httpx.AsyncClient", FakeClient)
+
+        alert = AlertPayload(
+            alert_id="alt_multi_1",
+            severity="warning",
+            title="[NVDA] 8/10 · Test",
+            body="Multi-group dispatch test",
+            symbol="NVDA",
+            impact_score=8,
+        )
+        res = asyncio.run(reg.dispatch(alert, event_kind="signal"))
+        assert {"notifier_id": "feishu", "ok": True, "detail": "Feishu sent (2/2)"} in res
+        assert {"notifier_id": "telegram", "ok": True, "detail": "Telegram sent (2/2)"} in res
+
+        feishu_urls = [u for u, _ in posts if "feishu.cn" in u]
+        assert feishu_urls == [
+            "https://open.feishu.cn/hook/1",
+            "https://open.feishu.cn/hook/2",
+        ]
+        tg_chats = [body["chat_id"] for u, body in posts if "api.telegram.org" in u]
+        assert tg_chats == ["-100111", "-100222"]
+    finally:
+        store.close()

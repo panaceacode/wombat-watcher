@@ -1165,6 +1165,10 @@ export function PluginsView({
                           placeholder={
                             n.notifier_id === "bark" && k === "device_key"
                               ? t("plugins.barkKeyPlaceholder")
+                              : k === "webhook_url"
+                              ? t("plugins.multiWebhookPlaceholder")
+                              : n.notifier_id === "telegram" && k === "chat_id"
+                              ? t("plugins.multiChatIdPlaceholder")
                               : t("plugins.fillField", { field: k })
                           }
                         />

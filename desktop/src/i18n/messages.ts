@@ -539,6 +539,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "plugins.autoL2Score": "Auto L2 Scoring (Fast Model)",
     "plugins.autoL2ScoreHint": "Use fast_model to score incoming news (1–10) and trigger high-impact alerts automatically. Deep AI Analyze (L3) remains manual-only.",
     "plugins.barkKeyPlaceholder": "device_key (comma-separated for multiple devices)",
+    "plugins.multiWebhookPlaceholder": "webhook_url (comma-separated for multiple groups)",
+    "plugins.multiChatIdPlaceholder": "chat_id (comma-separated for multiple chats/channels)",
 
     // Plugins Toasts
     "plugins.toastPreviewFailed": "Valuation preview failed: {err}",
@@ -1106,6 +1108,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "plugins.autoL2Score": "开启 L2 自动打分（Fast Model）",
     "plugins.autoL2ScoreHint": "新抓到的新闻由 fast_model 自动给出 1–10 影响分并触发高分推送；L3 深度研判仍保持纯手动。",
     "plugins.barkKeyPlaceholder": "device_key（多个设备可用英文逗号分隔）",
+    "plugins.multiWebhookPlaceholder": "webhook_url（多个群可用英文逗号分隔）",
+    "plugins.multiChatIdPlaceholder": "chat_id（多个群/频道可用英文逗号分隔）",
 
     // Plugins Toasts
     "plugins.toastPreviewFailed": "估值试算失败：{err}",

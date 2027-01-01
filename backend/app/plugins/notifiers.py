@@ -14,6 +14,10 @@ from app.storage.base import Storage
 
 NOTIFIERS_SETTINGS_KEY = "plugins.notifiers"
 
+
+def _split_targets(raw: str) -> list[str]:
+    return [item.strip() for item in re.split(r"[,;\n]+", raw or "") if item.strip()]
+
 DEFAULT_NOTIFIERS: list[NotifierConfig] = [
     NotifierConfig(
         notifier_id="macos_native",
@@ -122,9 +126,11 @@ class NotifierRegistry:
                 if notifier_id in {"feishu", "dingtalk", "discord", "generic_webhook"} and str(
                     merged_cfg.get("webhook_url") or ""
                 ).strip():
-                    merged_cfg["webhook_url"] = validate_http_url(
-                        str(merged_cfg["webhook_url"]), allow_private=False
-                    )
+                    raw_urls = _split_targets(str(merged_cfg["webhook_url"]))
+                    if not raw_urls:
+                        raise ValueError("webhook_url cannot be empty")
+                    validated_urls = [validate_http_url(u, allow_private=False) for u in raw_urls]
+                    merged_cfg["webhook_url"] = ", ".join(validated_urls)
                 updated = NotifierConfig.model_validate(merged)
                 if not (1 <= updated.min_impact <= 10):
                     raise ValueError("min_impact must be between 1 and 10")
@@ -190,7 +196,7 @@ class NotifierRegistry:
                         allow_private=False,
                     ).rstrip("/")
                     raw_keys = str(cfg.config.get("device_key") or "")
-                    keys = [k.strip() for k in re.split(r"[,;\n]+", raw_keys) if k.strip()]
+                    keys = _split_targets(raw_keys)
                     if not keys:
                         return {"notifier_id": nid, "ok": False, "detail": "缺少 Bark device_key"}
                     title = urllib.parse.quote(alert.title, safe="")
@@ -229,55 +235,68 @@ class NotifierRegistry:
 
                 if nid == "telegram":
                     token = str(cfg.config.get("bot_token") or "").strip()
-                    chat_id = str(cfg.config.get("chat_id") or "").strip()
-                    if not token or not chat_id:
+                    chat_ids = _split_targets(str(cfg.config.get("chat_id") or ""))
+                    if not token or not chat_ids:
                         return {"notifier_id": nid, "ok": False, "detail": "缺少 Telegram bot_token 或 chat_id"}
                     url = f"https://api.telegram.org/bot{token}/sendMessage"
-                    resp = await client.post(url, json={"chat_id": chat_id, "text": f"{alert.title}\n\n{alert.body[:1500]}"})
-                    resp.raise_for_status()
-                    return {"notifier_id": nid, "ok": True, "detail": "Telegram sent"}
+                    ok_count = 0
+                    errors: list[str] = []
+                    for chat_id in chat_ids:
+                        try:
+                            resp = await client.post(
+                                url,
+                                json={"chat_id": chat_id, "text": f"{alert.title}\n\n{alert.body[:1500]}"},
+                            )
+                            resp.raise_for_status()
+                            ok_count += 1
+                        except Exception as exc:
+                            errors.append(str(exc))
+                    if ok_count == 0:
+                        return {"notifier_id": nid, "ok": False, "detail": "; ".join(errors)}
+                    detail = "Telegram sent" if len(chat_ids) == 1 else f"Telegram sent ({ok_count}/{len(chat_ids)})"
+                    return {"notifier_id": nid, "ok": True, "detail": detail}
 
-                if nid == "feishu":
-                    raw_hook = str(cfg.config.get("webhook_url") or "").strip()
-                    if not raw_hook:
-                        return {"notifier_id": nid, "ok": False, "detail": "缺少飞书 webhook_url"}
-                    webhook = validate_http_url(raw_hook, allow_private=False)
-                    resp = await client.post(
-                        webhook,
-                        json={"msg_type": "text", "content": {"text": f"{alert.title}\n\n{alert.body[:1500]}"}},
-                    )
-                    resp.raise_for_status()
-                    return {"notifier_id": nid, "ok": True, "detail": "Feishu sent"}
-
-                if nid == "dingtalk":
-                    raw_hook = str(cfg.config.get("webhook_url") or "").strip()
-                    if not raw_hook:
-                        return {"notifier_id": nid, "ok": False, "detail": "缺少钉钉 webhook_url"}
-                    webhook = validate_http_url(raw_hook, allow_private=False)
-                    resp = await client.post(
-                        webhook,
-                        json={"msgtype": "text", "text": {"content": f"{alert.title}\n\n{alert.body[:1500]}"}},
-                    )
-                    resp.raise_for_status()
-                    return {"notifier_id": nid, "ok": True, "detail": "DingTalk sent"}
-
-                if nid == "discord":
-                    raw_hook = str(cfg.config.get("webhook_url") or "").strip()
-                    if not raw_hook:
-                        return {"notifier_id": nid, "ok": False, "detail": "缺少 Discord webhook_url"}
-                    webhook = validate_http_url(raw_hook, allow_private=False)
-                    resp = await client.post(webhook, json={"content": f"**{alert.title}**\n{alert.body[:1500]}"})
-                    resp.raise_for_status()
-                    return {"notifier_id": nid, "ok": True, "detail": "Discord sent"}
-
-                if nid == "generic_webhook":
-                    raw_hook = str(cfg.config.get("webhook_url") or "").strip()
-                    if not raw_hook:
-                        return {"notifier_id": nid, "ok": False, "detail": "缺少通用 webhook_url"}
-                    webhook = validate_http_url(raw_hook, allow_private=False)
-                    resp = await client.post(webhook, json=alert.model_dump())
-                    resp.raise_for_status()
-                    return {"notifier_id": nid, "ok": True, "detail": "Webhook sent"}
+                webhook_specs: dict[str, tuple[str, str, dict[str, Any]]] = {
+                    "feishu": (
+                        "Feishu",
+                        "缺少飞书 webhook_url",
+                        {"msg_type": "text", "content": {"text": f"{alert.title}\n\n{alert.body[:1500]}"}},
+                    ),
+                    "dingtalk": (
+                        "DingTalk",
+                        "缺少钉钉 webhook_url",
+                        {"msgtype": "text", "text": {"content": f"{alert.title}\n\n{alert.body[:1500]}"}},
+                    ),
+                    "discord": (
+                        "Discord",
+                        "缺少 Discord webhook_url",
+                        {"content": f"**{alert.title}**\n{alert.body[:1500]}"},
+                    ),
+                    "generic_webhook": (
+                        "Webhook",
+                        "缺少通用 webhook_url",
+                        alert.model_dump(),
+                    ),
+                }
+                if nid in webhook_specs:
+                    label, missing_msg, body_json = webhook_specs[nid]
+                    hooks = _split_targets(str(cfg.config.get("webhook_url") or ""))
+                    if not hooks:
+                        return {"notifier_id": nid, "ok": False, "detail": missing_msg}
+                    ok_count = 0
+                    errors = []
+                    for raw_hook in hooks:
+                        try:
+                            webhook = validate_http_url(raw_hook, allow_private=False)
+                            resp = await client.post(webhook, json=body_json)
+                            resp.raise_for_status()
+                            ok_count += 1
+                        except Exception as exc:
+                            errors.append(str(exc))
+                    if ok_count == 0:
+                        return {"notifier_id": nid, "ok": False, "detail": "; ".join(errors)}
+                    detail = f"{label} sent" if len(hooks) == 1 else f"{label} sent ({ok_count}/{len(hooks)})"
+                    return {"notifier_id": nid, "ok": True, "detail": detail}
 
             return {"notifier_id": nid, "ok": False, "detail": f"Unknown notifier: {nid}"}
         except Exception as exc:
