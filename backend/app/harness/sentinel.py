@@ -455,10 +455,28 @@ class SentinelEngine:
         updated = 0
         warnings: list[str] = []
         subs_by_id = {s.macro_id: s for s in self.store.list_macro_subscriptions()}
-        for sub in subs_by_id.values():
-            if not sub.fred_series:
-                continue
-            latest, prev, _obs_date = await self.sources.fetch_fred_transformed(sub.macro_id, sub.fred_series)
+        fred_subs = [s for s in subs_by_id.values() if s.fred_series]
+
+        sem = asyncio.Semaphore(6)
+
+        async def _fetch_one(sub: Any) -> tuple[Any, str | None, str | None]:
+            async with sem:
+                try:
+                    latest, prev, _obs_date = await self.sources.fetch_fred_transformed(
+                        sub.macro_id, sub.fred_series
+                    )
+                    return sub, latest, prev
+                except Exception:
+                    return sub, None, None
+
+        fred_task = asyncio.gather(*(_fetch_one(s) for s in fred_subs))
+        cal_task = self.sources.fetch_economic_calendar()
+        fred_results, cal_outcome = await asyncio.gather(fred_task, cal_task, return_exceptions=True)
+
+        if isinstance(fred_results, Exception):
+            warnings.append(f"FRED sync error: {fred_results}")
+            fred_results = []
+        for sub, latest, prev in fred_results:
             if latest is None:
                 warnings.append(f"FRED {sub.fred_series}: unavailable")
                 continue
@@ -476,7 +494,11 @@ class SentinelEngine:
             ):
                 self.enqueue_macro_trigger(sub.macro_id, actual_value=latest)
 
-        cal_events, cal_warn = await self.sources.fetch_economic_calendar()
+        if isinstance(cal_outcome, Exception):
+            cal_events: list[dict[str, Any]] = []
+            cal_warn = [f"Calendar sync error: {cal_outcome}"]
+        else:
+            cal_events, cal_warn = cal_outcome
         warnings.extend(cal_warn)
         if cal_events:
             self.store.set_setting("macro.upcoming_calendar", cal_events[:30])

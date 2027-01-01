@@ -191,7 +191,7 @@ export const api = {
   syncFred: () =>
     req<{ updated: number; calendar_events?: number; warnings: string[]; synced_at: string }>(
       "/api/macro/sync",
-      { method: "POST" }
+      { method: "POST", signal: AbortSignal.timeout(60000) }
     ),
   updateMacro: (macroId: string, patch: Partial<MacroSubscription>) =>
     req<MacroSubscription>(`/api/macro/${encodeURIComponent(macroId)}`, {
