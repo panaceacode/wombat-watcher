@@ -7,7 +7,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.config import Settings
@@ -500,26 +500,36 @@ class SentinelEngine:
         else:
             cal_events, cal_warn = cal_outcome
         warnings.extend(cal_warn)
-        if cal_events:
-            self.store.set_setting("macro.upcoming_calendar", cal_events[:30])
-            seen_next: set[str] = set()
-            now_iso = utc_now_iso()
-            for ev in cal_events:
-                mid = ev.get("macro_id")
-                if not mid or mid not in subs_by_id or mid in seen_next:
-                    continue
-                rel_at = str(ev.get("release_at") or "")
-                if rel_at and rel_at < now_iso:
-                    continue
-                seen_next.add(mid)
-                sub = subs_by_id[mid]
-                if rel_at:
-                    sub.next_release_at = rel_at
-                if ev.get("forecast"):
-                    sub.consensus_value = str(ev["forecast"])
-                if not sub.previous_value and ev.get("previous"):
-                    sub.previous_value = str(ev["previous"])
-                self.store.upsert_macro_subscription(sub)
+        cutoff_iso = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+        upcoming_cal = [
+            ev
+            for ev in cal_events
+            if not ev.get("release_at") or str(ev["release_at"]) >= cutoff_iso
+        ]
+        if upcoming_cal or not cal_warn:
+            self.store.set_setting("macro.upcoming_calendar", upcoming_cal[:30])
+        seen_next: set[str] = set()
+        for ev in upcoming_cal:
+            mid = ev.get("macro_id")
+            if not mid or mid not in subs_by_id or mid in seen_next:
+                continue
+            rel_at = str(ev.get("release_at") or "")
+            if rel_at and rel_at < cutoff_iso:
+                continue
+            seen_next.add(mid)
+            sub = subs_by_id[mid]
+            if rel_at:
+                sub.next_release_at = rel_at
+            if ev.get("forecast"):
+                sub.consensus_value = str(ev["forecast"])
+            if not sub.previous_value and ev.get("previous"):
+                sub.previous_value = str(ev["previous"])
+            self.store.upsert_macro_subscription(sub)
+        if not cal_warn:
+            for mid, sub in subs_by_id.items():
+                if mid not in seen_next and sub.next_release_at and sub.next_release_at < cutoff_iso:
+                    sub.next_release_at = None
+                    self.store.upsert_macro_subscription(sub)
 
         synced_at = utc_now_iso()
         self._last_macro_sync_at = synced_at

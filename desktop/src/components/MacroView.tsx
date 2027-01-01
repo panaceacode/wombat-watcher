@@ -72,13 +72,20 @@ export function MacroView({ macros, calendar = [], onRefreshAll, onToast }: Prop
   );
 
   const upcomingReleases = useMemo(() => {
-    const nowMs = Date.now();
-    const future = calendar.filter((ev) => {
-      const ts = new Date(ev.release_at).getTime();
-      return Number.isNaN(ts) || ts >= nowMs - 3600 * 1000;
-    });
-    return (future.length > 0 ? future : calendar).slice(0, 6);
+    const cutoffMs = Date.now() - 15 * 60 * 1000;
+    return calendar
+      .filter((ev) => {
+        const ts = new Date(ev.release_at).getTime();
+        return !Number.isNaN(ts) && ts >= cutoffMs;
+      })
+      .slice(0, 6);
   }, [calendar]);
+
+  function isUpcomingIso(iso: string | null | undefined): boolean {
+    if (!iso) return false;
+    const ts = new Date(iso).getTime();
+    return !Number.isNaN(ts) && ts >= Date.now() - 15 * 60 * 1000;
+  }
 
   async function toggleSub(m: MacroSubscription) {
     const loc = localizeMacro(locale, m);
@@ -256,7 +263,7 @@ export function MacroView({ macros, calendar = [], onRefreshAll, onToast }: Prop
                         {t("macro.prev")}{" "}
                         <strong>{formatWithUnit(m.previous_value, m.unit)}</strong>
                       </span>
-                      {m.next_release_at && (
+                      {m.next_release_at && isUpcomingIso(m.next_release_at) && (
                         <span>
                           {t("macro.next")}{" "}
                           <strong>{formatReleaseTime(m.next_release_at)}</strong>
