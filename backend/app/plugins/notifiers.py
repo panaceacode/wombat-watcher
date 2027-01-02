@@ -200,7 +200,10 @@ class NotifierRegistry:
                     if not keys:
                         return {"notifier_id": nid, "ok": False, "detail": "缺少 Bark device_key"}
                     title = urllib.parse.quote(alert.title, safe="")
-                    body = urllib.parse.quote(alert.body[:600], safe="")
+                    body_text = alert.body[:520]
+                    if alert.url and str(alert.url).startswith(("http://", "https://")):
+                        body_text = f"{body_text}\n{alert.url}"
+                    body = urllib.parse.quote(body_text, safe="")
                     params: dict[str, str] = {
                         "group": "WombatWatcher",
                         "isArchive": "1",
@@ -214,8 +217,6 @@ class NotifierRegistry:
                             else "active"
                         ),
                     }
-                    if alert.url and str(alert.url).startswith(("http://", "https://")):
-                        params["url"] = str(alert.url)
                     qs = urllib.parse.urlencode(params)
                     ok_count = 0
                     errors: list[str] = []

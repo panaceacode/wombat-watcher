@@ -48,6 +48,23 @@ def _parse_iso(ts: str | None) -> datetime | None:
         return None
 
 
+def _format_direction_label(direction: str, locale: str) -> str:
+    norm = (direction or "neutral").strip().lower()
+    if str(locale or "en").lower().startswith("zh"):
+        return {
+            "bullish": "利好",
+            "bearish": "利空",
+            "mixed": "多空交织",
+            "neutral": "中性",
+        }.get(norm, "中性")
+    return {
+        "bullish": "Bullish",
+        "bearish": "Bearish",
+        "mixed": "Mixed",
+        "neutral": "Neutral",
+    }.get(norm, "Neutral")
+
+
 class SentinelEngine:
     """Event-driven market sentinel harness with durable SQLite queue & background worker."""
 
@@ -813,6 +830,9 @@ class SentinelEngine:
                     )
                 )
                 if should_push:
+                    dir_label = _format_direction_label(
+                        saved_sig.direction, self.providers.get_ui_locale()
+                    )
                     alert = AlertPayload(
                         alert_id=f"alt_{uuid.uuid4().hex[:10]}",
                         severity=(
@@ -820,7 +840,7 @@ class SentinelEngine:
                             if saved_sig.thesis_collision
                             else ("warning" if saved_sig.impact_score >= 8 else "info")
                         ),
-                        title=f"[{sym}] {saved_sig.impact_score}/10 · {ev.title[:48]}",
+                        title=f"[{sym}] {saved_sig.impact_score}/10 · {dir_label} · {ev.title[:42]}",
                         body=saved_sig.summary,
                         symbol=sym,
                         impact_score=saved_sig.impact_score,
@@ -1015,10 +1035,13 @@ class SentinelEngine:
             )
         )
         if should_push:
+            dir_label = _format_direction_label(
+                saved_sig.direction, self.providers.get_ui_locale()
+            )
             alert = AlertPayload(
                 alert_id=f"alt_{uuid.uuid4().hex[:10]}",
                 severity="critical" if saved_sig.thesis_collision else ("warning" if saved_sig.impact_score >= 8 else "info"),
-                title=f"[{sym}] {saved_sig.impact_score}/10 · {ev.title[:48]}",
+                title=f"[{sym}] {saved_sig.impact_score}/10 · {dir_label} · {ev.title[:42]}",
                 body=saved_sig.summary,
                 symbol=sym,
                 impact_score=saved_sig.impact_score,
@@ -1236,10 +1259,13 @@ class SentinelEngine:
         )
         saved_sig = self.store.upsert_signal(sig)
         if not already_pushed:
+            dir_label = _format_direction_label(
+                saved_sig.direction, self.providers.get_ui_locale()
+            )
             alert = AlertPayload(
                 alert_id=f"alt_{uuid.uuid4().hex[:10]}",
                 severity="critical" if saved_sig.thesis_collision else "warning",
-                title=f"[{sym}] 8/10 · {saved_ev.title[:48]}",
+                title=f"[{sym}] 8/10 · {dir_label} · {saved_ev.title[:42]}",
                 body=reason,
                 symbol=sym,
                 impact_score=8,

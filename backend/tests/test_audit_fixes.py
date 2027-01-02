@@ -2118,6 +2118,7 @@ def test_auto_l2_score_uses_fast_model_dispatches_alerts_without_l3(
         assert sigs[0].direction == "bullish"
         assert sigs[0].pushed is True
         assert len(dispatched) == 1
+        assert "Bullish" in dispatched[0][0].title
         assert dispatched[0][0].url == "https://example.com/nvda-news"
         assert dispatched[0][1] == "signal"
         # L3 deep_analyze must NOT be enqueued when auto_analyze is False
@@ -2189,7 +2190,8 @@ def test_bark_multi_key_time_sensitive_url_and_archive(
             assert qs["group"] == ["WombatWatcher"]
             assert qs["isArchive"] == ["1"]
             assert qs["level"] == ["timeSensitive"]
-            assert qs["url"] == ["https://example.com/article?id=42"]
+            assert "url" not in qs
+            assert urllib.parse.quote("https://example.com/article?id=42", safe="") in parsed.path
     finally:
         store.close()
 
